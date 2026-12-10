@@ -449,7 +449,6 @@
   "TUN service maintenance is in progress.": "Выполняется обслуживание службы TUN.",
   "TUN stopped unexpectedly. Reconnect or open Logs for details.": "TUN неожиданно остановился. Подключитесь заново или откройте журнал для просмотра подробностей.",
   "TUN service became unavailable. Reconnect to repair it.": "Служба TUN стала недоступна. Подключитесь заново для восстановления.",
-  "The macOS TUN device name must start with utun. Remove tun.device from the profile to use automatic naming.": "Имя интерфейса TUN в macOS должно начинаться с utun. Удалите tun.device из профиля для автоматического выбора имени.",
   "First group": "Первая группа",
   "Quick proxy selection": "Быстрый выбор прокси",
   "Connect to see servers": "Подключитесь для выбора сервера",

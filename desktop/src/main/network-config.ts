@@ -105,7 +105,8 @@ export function applyNetworkSettings(
     // DNS from DHCP does not bypass the TUN resolver; the core removes it on exit.
     if (!hasOwn(tun, 'dns-mode')) tun['dns-mode'] = 'native'
     if (typeof tun.device === 'string' && tun.device !== '' && !/^utun\d*$/.test(tun.device)) {
-      throw new Error('The macOS TUN device name must start with utun. Remove tun.device from the profile to use automatic naming.')
+      // Cross-platform subscriptions can name a non-macOS device. Let the core pick a utun.
+      delete tun.device
     }
   }
   return effectiveNetworkFromDocument(doc, settings.networkOverrideEnabled)

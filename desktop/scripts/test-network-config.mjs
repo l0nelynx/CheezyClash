@@ -130,7 +130,20 @@ for (const networkOverrideEnabled of [true, false]) {
 const explicit = { tun: { enable: true, 'dns-mode': 'disabled', device: 'utun42' } }
 applyNetwork(explicit, settings(), 'darwin')
 assert.equal(explicit.tun['dns-mode'], 'disabled', 'Preserve explicit provider DNS settings')
-assert.throws(() => applyNetwork({ tun: { enable: true, device: 'Mihomo' } }, settings(), 'darwin'), /utun/)
+assert.equal(explicit.tun.device, 'utun42')
+
+for (const host of ['darwin', 'linux', 'win32']) {
+  const doc = { tun: { enable: true, device: 'Mihomo', mtu: 1400 } }
+  const effective = applyNetwork(doc, settings(), host)
+  assert.equal(effective.mode, 'tun')
+  assert.equal(doc.tun.mtu, 1400)
+  if (host === 'darwin') {
+    assert.equal(Object.hasOwn(doc.tun, 'device'), false, 'Let the core select the macOS interface')
+    assert.equal(doc.tun['dns-mode'], 'native')
+  } else {
+    assert.equal(doc.tun.device, 'Mihomo')
+  }
+}
 const proxy = {}; applyNetwork(proxy, settings(), 'darwin')
 assert.equal(proxy.tun['dns-mode'], undefined, 'Proxy must not change system DNS')
 console.log('macOS network defaults and explicit profile settings passed')
