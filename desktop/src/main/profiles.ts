@@ -236,7 +236,7 @@ interface CoreConfigTestResult {
   output: string
 }
 
-function testCoreConfig(configPath: string): Promise<CoreConfigTestResult> {
+export function testCoreConfig(configPath: string): Promise<CoreConfigTestResult> {
   mkdirSync(coreHome(), { recursive: true })
   mkdirSync(profilesRoot(), { recursive: true })
   return new Promise((resolve, reject) => {
@@ -657,6 +657,11 @@ export function deleteProfile(id: string): boolean {
   const wasActive = getActiveProfileId() === id
   const list = store.get('profiles').filter((p) => p.id !== id)
   store.set('profiles', list)
+  const exits = store.get('exitSettings')
+  if (exits?.bindings[id]) {
+    delete exits.bindings[id]
+    store.set('exitSettings', exits)
+  }
   if (wasActive) {
     store.set('activeProfileId', list[0]?.id ?? null)
   }

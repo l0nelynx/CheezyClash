@@ -1,4 +1,5 @@
 import { ipcRenderer, contextBridge } from 'electron'
+import type { ExitApi } from '../shared/exit-proxy'
 import type {
   AccessControlRule,
   AppSettings,
@@ -20,7 +21,14 @@ import {
 } from '../shared/private-api'
 import { DEEP_LINK_IPC, type DeepLinkResult } from '../shared/deep-link'
 
+const exitApi: ExitApi = {
+  getExitState: id => ipcRenderer.invoke('exit:get', id),
+  saveExit: (id, binding, draft) => ipcRenderer.invoke('exit:save', id, binding, draft),
+  deleteExit: (profileId, id) => ipcRenderer.invoke('exit:delete', profileId, id),
+  checkExitIp: id => ipcRenderer.invoke('exit:check', id),
+}
 const api = {
+  ...exitApi,
   getStatus: (): Promise<CoreStatus> => ipcRenderer.invoke('core:status'),
   connect: (mode?: ConnectionMode): Promise<CoreStatus> => ipcRenderer.invoke('core:connect', mode),
   disconnect: (): Promise<CoreStatus> => ipcRenderer.invoke('core:disconnect'),

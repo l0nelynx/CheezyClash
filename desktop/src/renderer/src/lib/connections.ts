@@ -28,8 +28,8 @@ export function connectionProcess(connection: ConnectionInfo): string {
   return connection.metadata.process?.trim() || ''
 }
 
-export function connectionRoute(connection: ConnectionInfo): string[] {
-  return [...(connection.chains ?? [])].reverse()
+export function connectionRoute(connection: ConnectionInfo, unknownHop = 'Unknown first hop'): string[] {
+  return connection.displayRoute?.map(hop => hop ?? unknownHop) ?? [...(connection.chains ?? [])].reverse()
 }
 
 export function connectionDuration(start: string, now: number): string {

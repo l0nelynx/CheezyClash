@@ -1,7 +1,7 @@
 {
   "name": "cheezyclash-desktop",
   "productName": "CheezyClash",
-  "version": "1.7.5",
+  "version": "1.7.6",
   "description": "CheezyClash desktop client for Mihomo (Clash.Meta)",
   "main": "./out/main/index.js",
   "homepage": "https://github.com/l0nelynx/CheezyClash",
@@ -32,6 +32,9 @@
     "test:deeplink": "node scripts/test-deep-link.mjs",
     "test:core-contract": "node scripts/test-core-contract.mjs",
     "test:controller": "node scripts/test-controller.mjs",
+    "test:exit-proxy": "node scripts/test-exit-proxy.mjs",
+    "test:exit-core": "node scripts/test-exit-core.mjs",
+    "test:exit-storage": "node scripts/test-exit-storage.cjs",
     "test:helper-lifecycle": "node scripts/test-helper-lifecycle.mjs",
     "test:linux-helper": "node scripts/test-linux-helper.mjs",
     "test:mac-helper": "node scripts/test-mac-helper.mjs",

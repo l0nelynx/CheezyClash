@@ -1,4 +1,6 @@
 import yaml from 'js-yaml'
+import type { EntrySelector } from './exit-config'
+import type { ExitConnectionLabels } from './exit-connections'
 
 export interface ControllerConfig {
   secret: string
@@ -7,6 +9,11 @@ export interface ControllerConfig {
 }
 
 export interface ControllerRuntime extends ControllerConfig {
+  exitProbePort?: number
+  entrySelectors?: EntrySelector[]
+  exitName?: string
+  blockedExitGroups?: string[]
+  exitConnectionLabels?: ExitConnectionLabels
   profileId: string
   /** UTF-8 byte length of the effective YAML actually passed to the core. */
   configSize?: number

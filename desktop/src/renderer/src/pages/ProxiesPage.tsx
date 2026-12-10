@@ -2,6 +2,7 @@ import type { ProxyGroupInfo } from '../../../shared/types'
 import { ProxyGroupList } from '../components/ProxyGroupList'
 
 interface Props {
+  readOnly?: boolean
   loading: boolean
   error: string | null
   onRetry: () => void

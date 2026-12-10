@@ -1,4 +1,5 @@
 import Store from 'electron-store'
+import type { ExitSettings } from './exit-store'
 import type { ControllerRuntime } from './controller-config'
 import type { WindowsProxySnapshot } from './windows-proxy-state'
 import {
@@ -11,6 +12,7 @@ import {
 export { normalizeSettings } from '../shared/types'
 
 interface StoreSchema {
+  exitSettings: ExitSettings
   settings: AppSettings
   profiles: ProfileMeta[]
   activeProfileId: string | null
@@ -28,6 +30,7 @@ interface StoreSchema {
 export const store = new Store<StoreSchema>({
   name: 'cheezy-desktop',
   defaults: {
+    exitSettings: { catalog: [], bindings: {} },
     settings: { ...DEFAULT_SETTINGS },
     profiles: [],
     activeProfileId: null,

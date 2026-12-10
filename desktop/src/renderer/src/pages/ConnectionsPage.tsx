@@ -21,7 +21,7 @@ function Rate({ down, up }: { down: number | null; up: number | null }): React.J
 function ConnectionRow({ connection, now, grouped }: { connection: LiveConnection; now: number; grouped: boolean }): React.JSX.Element {
   const { t, language } = useI18n()
   const m = connection.metadata
-  const route = connectionRoute(connection)
+  const route = connectionRoute(connection, t('Unknown first hop'))
   const host = m.host || m.destinationIP || t('Unknown destination')
   const ip = m.destinationIP?.includes(':') ? `[${m.destinationIP}]` : m.destinationIP
   const address = [ip, m.destinationPort].filter(Boolean).join(':')
@@ -127,7 +127,7 @@ export function ConnectionsPage({ running }: { running: boolean }): React.JSX.El
       {search && !failed && <Button variant="outline" size="sm" onClick={() => setSearch('')}>{t('Clear search')}</Button>}
     </div> : <div className="overflow-hidden rounded-xl border border-border bg-card">
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[640px] table-fixed text-left" aria-label={t('Active connections')}>
+        <table className="w-full min-w-[34rem] table-fixed text-left" aria-label={t('Active connections')}>
           <colgroup><col className="w-[26%]" /><col className="w-[17%]" /><col className="w-[28%]" /><col className="w-[18%]" /><col className="w-[11%]" /></colgroup>
           <thead className="bg-muted/35 text-[11px] font-medium text-muted-foreground"><tr>
             <th scope="col" className="px-4 py-3 font-medium">{t(grouped ? 'Destination' : 'Destination / Process')}</th>

@@ -31,7 +31,19 @@ const groups = [
   ...Array.from({length:9},(_,index)=>({name:`Group ${index+4}`,type:'Selector',now:names[index],all:names.slice(0,6),members,delays:{}})),
 ]
 const logs = Array.from({length:400},(_,i)=>`[${i}] [info] test log ${i}`)
+const exits = { catalog: [], binding: { enabled:false, exitId:'', groups:[] }, primary:'Main', groups:['Main','Media'], usedBy:{}, secureStorage:true }
 const api = {
+  getExitState: async () => exits,
+  saveExit: async (_id,binding,draft) => {
+    if (draft) {
+      const { password, ...proxy } = draft
+      exits.catalog = [{...proxy,id:'fixture-exit',hasPassword:!!password}]
+      binding.exitId='fixture-exit'
+    }
+    exits.binding=binding
+    return exits
+  },
+  checkExitIp: async () => ({ip:'192.0.2.8',at:Date.now()}),
   getPublicIp: async () => running ? publicIp : {state:'disconnected'},
   getStatus: async () => status(),
   connect: async () => {

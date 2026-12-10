@@ -2,6 +2,35 @@
 
 Desktop client for Mihomo (Clash.Meta), with Proxy mode and TUN through Windows, Linux and macOS system helpers.
 
+### Exit proxy
+
+Open **Proxies → Exit proxy**, paste an HTTP or SOCKS5 proxy URL, enable the exit
+and check the profile groups that should use it. **Apply** saves the choice.
+The catalog is shared across profiles. Each profile remembers its own exit and
+group selection. **Check exit IP** sends an HTTPS request to api.ipify.org through
+the applied chain. The Home IP widget follows the profile's ordinary rules.
+In **Connections**, search for a site's hostname to see its matched rule and
+route, for example **Work → VLESS DE → Residential UK**. The first hop comes
+from the core's live connections. If several servers fit the same connection,
+the client shows **Unknown first hop**.
+
+In Mihomo rule mode, matching traffic travels from the selected Home server to
+the exit proxy and then to the destination. HTTP carries TCP. Enable SOCKS5 UDP
+when both hops support it. An unavailable exit or unsupported UDP fails closed
+for matching traffic. Automatic groups share their native server choice when
+their configuration guarantees a remote or rejecting route. If an automatic
+group can resolve to DIRECT or a mutable provider's local fallback, the dialog
+identifies that group and the chain blocks until a suitable first hop is chosen.
+
+Run `npm run test:exit-proxy` for rule and selector cases. With the Desktop
+sidecar available, `npm run test:exit-core` exercises both exit protocols,
+TCP/UDP, the HTTPS IP check and failures on a local topology. Set `MIHOMO_BIN`
+to test another copy of the bundled sidecar. `npm run test:exit-storage` checks
+credentials and the working YAML in an isolated Electron session. The native
+TUN test (`npm run test:exit-core -- --tun`) requires network administration
+privileges and adds a route to the test address `198.51.100.9/32`. On macOS
+the fixture also uses loopback aliases `127.0.0.2` and `127.0.0.3`.
+
 📚 **Full documentation:** [CheezyClash docs](https://l0nelynx.github.io/CheezyClash-docs/)
 
 **UX/UI concept:** Run `npm run preview:ux` for the isolated interactive desktop

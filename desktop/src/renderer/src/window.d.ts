@@ -1,3 +1,4 @@
+import type { ExitApi } from '../../shared/exit-proxy'
 import type {
   AccessControlRule,
   AppSettings,
@@ -18,7 +19,7 @@ import type {
 } from '../../shared/private-api'
 import type { DeepLinkResult } from '../../shared/deep-link'
 
-export interface CheezyApi {
+export interface CheezyApi extends ExitApi {
   getPublicIp: () => Promise<PublicIpSnapshot>
   getStatus: () => Promise<CoreStatus>
   connect: (mode?: ConnectionMode) => Promise<CoreStatus>

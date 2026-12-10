@@ -52,6 +52,10 @@ jobs:
         run: npm run build-core
       - name: Verify core artifact contract
         run: npm run test:core-manifest
+      - name: Exit proxy rules and native Linux TUN
+        run: |
+          npm run test:exit-proxy
+          sudo -n "$(command -v node)" scripts/test-exit-core.mjs --tun
       - name: Build helper
         run: npm run build:helper
       - name: Linux helper protocol and lifecycle
@@ -84,6 +88,12 @@ jobs:
           go-version: '1.23.x'
       - run: npm ci
       - run: npm run fetch-core && npm run build:helper
+      - name: Exit proxy routes through native macOS TUN
+        run: |
+          sudo -n ifconfig lo0 alias 127.0.0.2 up
+          sudo -n ifconfig lo0 alias 127.0.0.3 up
+          trap 'sudo -n ifconfig lo0 -alias 127.0.0.2; sudo -n ifconfig lo0 -alias 127.0.0.3' EXIT
+          sudo -n "$(command -v node)" scripts/test-exit-core.mjs --tun
       - name: Protocol, peer credentials and native sandbox
         run: |
           npm run test:mac-helper
@@ -147,6 +157,9 @@ jobs:
       - name: Check Windows installer (compile only, no installation)
         if: matrix.target == 'win'
         run: npm run icons && npm run test:installer -- --compile
+      - name: Exit proxy storage and native Windows TUN
+        if: matrix.target == 'win'
+        run: npm run test:exit-storage && node scripts/test-exit-core.mjs --tun
       - name: Package
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'

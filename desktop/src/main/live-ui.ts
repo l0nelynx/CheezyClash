@@ -3,6 +3,7 @@ import { app, BrowserWindow, ipcMain, Menu, session, shell } from 'electron'
 import { readFileSync, mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { MihomoApi } from './mihomo-api'
+import type { ControllerRuntime } from './controller-config'
 import { PublicIpMonitor } from './public-ip-monitor'
 import { publicIpProxy } from './public-ip-proxy'
 import { normalizeSettings, type AppSettings, type CoreStatus, type ProfileMeta } from '../shared/types'
@@ -14,7 +15,7 @@ const dataRoot = process.env.CHEEZY_LIVE_DATA
 if (!source || !dataRoot) throw new Error('Use npm run preview:live -- --source <installed user-data directory>')
 app.setPath('userData', resolve(dataRoot))
 app.setName('CheezyClash Live UI')
-type InstalledState = { profiles: ProfileMeta[]; activeProfileId: string | null; settings: AppSettings; controllerRuntime?: { secret?: string; profileId?: string } }
+type InstalledState = { profiles: ProfileMeta[]; activeProfileId: string | null; settings: AppSettings; controllerRuntime?: ControllerRuntime }
 const readSource = (): InstalledState => JSON.parse(readFileSync(join(source, 'cheezy-desktop.json'), 'utf8'))
 const api = new MihomoApi()
 let auth: string | undefined
@@ -64,7 +65,7 @@ app.whenReady().then(async () => {
   const handle = (channel: string, fn: (...args: any[]) => unknown): void => { ipcMain.handle(channel, (_event, ...args) => fn(...args)) }
   handle('core:status', () => status)
   handle('core:traffic', () => api.getTraffic())
-  handle('connections:list', () => api.getConnections())
+  handle('connections:list', () => api.getConnections(syncSource().controllerRuntime?.exitConnectionLabels))
   handle('proxies:groups', () => api.getGroups())
   handle('connection:publicIp', () => ip.snapshot())
   handle('profiles:list', () => syncSource().profiles)
@@ -88,6 +89,7 @@ app.whenReady().then(async () => {
     'profiles:importUrl','profiles:importFile','profiles:setActive','profiles:update','profiles:delete',
     'settings:set','tun:setEnabled','connection:setMode','helper:ensure','helper:repair','helper:remove',
     'customRules:set','customRules:validate','accessControl:set','accessControl:validate','app:checkUpdate',
+    'exit:get','exit:save','exit:delete','exit:check',
     'dashboard:open',PRIVATE_IPC.subscriptionSync,PRIVATE_IPC.accountLogout]) handle(channel, blocked)
   handle('app:quit', () => app.quit())
   handle('window:close', () => win.close())

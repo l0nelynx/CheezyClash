@@ -87,6 +87,7 @@ export interface ConnectionInfo {
     sourcePort?: string
     destinationIP?: string
     destinationPort?: string
+    remoteDestination?: string
     process?: string
     processPath?: string
   }
@@ -95,6 +96,8 @@ export interface ConnectionInfo {
   start: string
   /** Mihomo stores the outbound first, followed by its enclosing groups. */
   chains: string[]
+  /** Resolved Desktop labels in client-to-destination order. */
+  displayRoute?: (string | null)[]
   rule: string
   rulePayload: string
 }

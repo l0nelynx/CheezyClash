@@ -1,4 +1,5 @@
 import { TrafficStream } from './traffic-stream'
+import { ExitConnectionRoutes, type ExitConnectionLabels } from './exit-connections'
 import { CONTROLLER_HOST, CONTROLLER_PORT } from '../shared/types'
 import type { ConnectionInfo, ConnectionsSnapshot, ProxyGroupInfo, TrafficSnapshot } from '../shared/types'
 import { readFileSync } from 'fs'
@@ -35,6 +36,7 @@ function lastDelayMs(proxy: MihomoProxy | undefined, testUrl?: string): number |
 }
 
 export class MihomoApi {
+  private readonly exitRoutes = new ExitConnectionRoutes()
   private groupsInFlight: Promise<ProxyGroupInfo[]> | null = null
 
   constructor(
@@ -101,9 +103,9 @@ export class MihomoApi {
     return this.request('GET', '/version')
   }
 
-  async getConnections(): Promise<ConnectionsSnapshot> {
+  async getConnections(labels?: ExitConnectionLabels): Promise<ConnectionsSnapshot> {
     const data = await this.request<{ connections: ConnectionInfo[] | null }>('GET', '/connections')
-    return { connections: data.connections ?? [], sampledAt: Date.now() }
+    return { connections: this.exitRoutes.describe(data.connections ?? [], labels), sampledAt: Date.now() }
   }
 
   async waitReady(timeoutMs = 15_000): Promise<void> {
@@ -143,10 +145,11 @@ export class MihomoApi {
   }
 
   /** Close all live connections so new proxy/rules take effect immediately. */
-  async closeAllConnections(): Promise<void> {
+  async closeAllConnections(strict = false): Promise<void> {
     try {
       await this.request('DELETE', '/connections')
     } catch (e) {
+      if (strict) throw e
       log(`closeAllConnections failed: ${e}`, 'warn')
     }
   }

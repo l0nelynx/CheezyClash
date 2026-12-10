@@ -1,4 +1,6 @@
 import { stopHelperOnExit } from './helper'
+import { registerExitIpc } from './exit-ipc'
+import { serializeExit } from './exit-store'
 import { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell, dialog, powerMonitor } from 'electron'
 import { join, basename } from 'path'
 import { existsSync } from 'fs'
@@ -18,6 +20,9 @@ import {
   corePresent,
   restoreControllerAuth,
   reloadActiveConfig,
+  selectWithExit,
+  refreshExitSelections,
+  getConnections,
   getDashboardUrl,
   hasLifecycleRequest,
   onCoreStatus,
@@ -310,8 +315,9 @@ function registerIpc(): void {
   })
   ipcMain.handle('core:traffic', () => mihomoApi.getTraffic())
   ipcMain.handle('connection:publicIp', () => getPublicIp())
-  ipcMain.handle('connections:list', () => mihomoApi.getConnections())
+  ipcMain.handle('connections:list', () => getConnections())
   ipcMain.handle('proxies:groups', async () => {
+    await serializeExit(refreshExitSelections)
     const groups = await mihomoApi.getGroups()
     observePublicIpGroups(groups)
     const icons = getProxyGroupIcons()
@@ -322,16 +328,18 @@ function registerIpc(): void {
       return { ...g, members, ...(icon ? { icon } : {}) }
     })
   })
-  ipcMain.handle('proxies:select', async (_e, group: string, name: string) => {
+  registerExitIpc()
+  ipcMain.handle('proxies:select', (_e, group: string, name: string) => serializeExit(async () => {
     const finish = beginPublicIpSelection()
     try {
-      await mihomoApi.selectProxy(group, name)
-      setSelection(group, name)
+      const id = getActiveProfileId()
+      await selectWithExit(group, name)
+      if (id) setSelection(group, name, id)
       // Existing flows keep the old outbound until closed — flush so TUN/proxy pick up the new node.
       await mihomoApi.closeAllConnections()
       return true
     } finally { finish() }
-  })
+  }))
   ipcMain.handle('proxies:health', (_e, group: string) => mihomoApi.healthCheck(group))
   ipcMain.handle('profiles:list', () => listProfiles())
   ipcMain.handle('profiles:active', () => getActiveProfileId())

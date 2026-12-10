@@ -38,6 +38,8 @@ function boot({hidden=true, recovery=false, supportsAuth=true}={}) {
     setContextMenu(menu) {this.menu=menu}
   }
   const modules={
+    './exit-ipc':{registerExitIpc:()=>{}},
+    './exit-store':{},
     electron:{app,BrowserWindow:Window,Tray,Menu:{setApplicationMenu:()=>{},buildFromTemplate:items=>items},nativeImage:{createEmpty:()=>({})},ipcMain:{handle:(key,fn)=>handlers.set(key,fn)},shell:{},dialog:{}},
     fs:{existsSync:()=>false,mkdirSync:()=>{}},
     './helper':{stopHelperOnExit:async()=>calls.push('stop-helper')},

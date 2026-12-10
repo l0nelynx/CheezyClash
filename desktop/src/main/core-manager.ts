@@ -1,5 +1,8 @@
 import { spawn, type ChildProcess } from 'child_process'
-import { mkdirSync, existsSync, copyFileSync, readFileSync, writeFileSync, statSync } from 'node:fs'
+import { mkdirSync, existsSync, copyFileSync, readFileSync, writeFileSync, statSync, renameSync, rmSync } from 'node:fs'
+import { prepareExitSnapshot } from './exit-runtime'
+import { checkExitTunnel } from './exit-probe'
+import { syncEntrySelectors } from './exit-config'
 import { join } from 'path'
 import { platform } from 'os'
 import { BrowserWindow } from 'electron'
@@ -89,9 +92,9 @@ export function restoreControllerAuth(): void {
   }
 }
 
-function useControllerConfig(configPath: string, profileId: string): void {
+function useControllerConfig(configPath: string, profileId: string, configSize: number, exitRoute: Partial<ControllerRuntime>): void {
   const payload = readFileSync(configPath, 'utf8')
-  const next = { profileId, ...readControllerConfig(payload), configSize: Buffer.byteLength(payload, 'utf8') }
+  const next = { profileId, ...readControllerConfig(payload), configSize, ...exitRoute }
   // Persist before spawn so a restarted UI can reconnect to the helper even if
   // a background subscription refresh later rewrites config.yaml without reload.
   store.set('controllerRuntime', next)
@@ -116,6 +119,38 @@ export async function getDashboardUrl(): Promise<string> {
   const status = await getStatus()
   if (!status.running || !controllerRuntime) throw new Error('Start the VPN before opening Zashboard')
   return zashboardUrl(controllerRuntime)
+}
+
+export async function checkAppliedExit(profileId: string) {
+  const applied = controllerRuntime
+  if (!applied?.exitProbePort || applied.profileId !== profileId || !(await getStatus()).running) {
+    throw Error('Apply the exit proxy and connect first.')
+  }
+  const result = await checkExitTunnel(applied.exitProbePort)
+  if (applied !== controllerRuntime || profileId !== getActiveProfileId() || !(await getStatus()).running) {
+    throw Error('The active route changed. Check again.')
+  }
+  return result
+}
+
+export function appliedExit(profileId: string) {
+  if (controllerRuntime?.profileId !== profileId || !controllerRuntime.exitProbePort) return null
+  return { name: controllerRuntime.exitName ?? '', blockedGroups: controllerRuntime.blockedExitGroups ?? [] }
+}
+
+export function getConnections() {
+  return mihomoApi.getConnections(controllerRuntime?.exitConnectionLabels)
+}
+
+export async function selectWithExit(group: string, name: string) {
+  const selector = controllerRuntime?.entrySelectors?.find(s => s.source === group)
+  if (selector) await mihomoApi.selectProxy(selector.guard, 'REJECT')
+  try { await mihomoApi.selectProxy(group, name) }
+  finally { if (selector) await syncEntrySelectors(mihomoApi, [selector]) }
+}
+
+export async function refreshExitSelections() {
+  await syncEntrySelectors(mihomoApi, controllerRuntime?.entrySelectors)
 }
 
 type ConfigApplyReason = 'cold-start' | 'profile-switch' | 'live-reload'
@@ -356,6 +391,12 @@ async function reconcileLifecycle(
   const target = ticket.target
   if (!target.running) {
     await cleanupCore(target.clearProxy === true)
+    if (controllerRuntime?.exitProbePort) {
+      rmSync(join(coreHome(), 'running-config.yaml'), { force: true })
+      const { exitProbePort, entrySelectors, exitName, blockedExitGroups, exitConnectionLabels, ...controller } = controllerRuntime
+      controllerRuntime = controller
+      store.set('controllerRuntime', controller)
+    }
     if (!isCurrent()) return
     mode = target.mode
     if (target.rebuildWhenStopped && target.profileId) {
@@ -427,73 +468,108 @@ async function reconcileLifecycle(
   const payload = readFileSync(generatedConfigPath, 'utf8')
   mkdirSync(coreHome(), { recursive: true })
   const configPath = join(coreHome(), 'running-config.yaml')
-  writeFileSync(configPath, payload, { encoding: 'utf8', mode: 0o600 })
-  const nextController = readControllerConfig(readFileSync(configPath, 'utf8'))
-  if (target.reason === 'live-reload' && effectiveMode === mode &&
-      !controllerRequiresRestart(controllerRuntime, profileId, nextController) &&
-      await mihomoApi.ping()) {
-    if (!isCurrent()) return
-    // Serialized with start/stop/profile switches; authenticate using the
-    // applied controller snapshot, not a just-rebuilt YAML or global setting.
-    log(`applying config profile=${profileId} reason=live-reload`)
-    await mihomoApi.putConfigs(configPath)
-    if (platform() === 'darwin' && effectiveMode === 'tun') {
-      try { await mihomoApi.waitTunReady() }
-      catch (error) { lastError = String(error); await cleanupCore(true); throw error }
-    }
-    // Only a successful apply advances the baseline, even if a later lifecycle
-    // request superseded this one while PUT /configs was in flight.
-    controllerRuntime = { profileId, ...nextController, configSize: Buffer.byteLength(payload, 'utf8') }
-    store.set('controllerRuntime', controllerRuntime)
-    if (!isCurrent()) return
-    await mihomoApi.applySelections(getSelections(profileId))
-    if (!isCurrent()) return
-    await mihomoApi.closeAllConnections()
-    return
-  }
-
-  await cleanupCore(false)
-  if (!isCurrent()) return
-  if (!settings.networkOverrideEnabled || effectiveMode === 'tun') {
-    await clearManagedSystemProxy()
-  }
-  if (!isCurrent()) return
-
+  const configSize = Buffer.byteLength(payload, 'utf8')
+  const exit = await prepareExitSnapshot(profileId, payload)
+  const exitRoute = exit ? { exitProbePort: exit.probePort, entrySelectors: exit.selectors,
+    exitName: exit.name, blockedExitGroups: exit.blockedAutomatic, exitConnectionLabels: exit.connectionLabels } : {}
+  const candidate = exit?.path ?? join(coreHome(), 'next-config.yaml')
   try {
-    log(`lifecycle generation=${ticket.generation} profile=${profileId} reason=${target.reason}`)
-    const helperReady = effectiveMode === 'tun' && (await pingHelper())
     if (!isCurrent()) return
-    useControllerConfig(configPath, profileId)
-    if (helperReady) {
-      await spawnCoreElevated(configPath)
-    } else {
-      if (effectiveMode === 'tun' && ['linux', 'darwin'].includes(platform())) throw new Error('TUN service became unavailable. Reconnect to repair it.')
-      await spawnCoreDirect(configPath)
+    if (!exit) writeFileSync(candidate, payload, { encoding: 'utf8', mode: 0o600 })
+    const nextController = readControllerConfig(payload)
+    if (target.reason === 'live-reload' && effectiveMode === mode &&
+        !controllerRequiresRestart(controllerRuntime, profileId, nextController) &&
+        await mihomoApi.ping()) {
+      if (!isCurrent()) return
+      // Serialized with start/stop/profile switches; authenticate using the
+      // applied controller snapshot, not a just-rebuilt YAML or global setting.
+      log(`applying config profile=${profileId} reason=live-reload`)
+      const switchingExit = Boolean(exit || controllerRuntime?.exitProbePort)
+      try {
+        await mihomoApi.putConfigs(candidate)
+        if (switchingExit) {
+          await mihomoApi.applySelections(getSelections(profileId))
+          await syncEntrySelectors(mihomoApi, exit?.selectors)
+          await mihomoApi.closeAllConnections(true)
+        }
+        renameSync(candidate, configPath)
+      }
+      catch (error) {
+        if (!switchingExit) throw error
+        // The controller can apply a PUT before the client observes a timeout.
+        // Reapply the last committed snapshot before reporting the old route.
+        try {
+          await mihomoApi.putConfigs(configPath)
+          await mihomoApi.applySelections(getSelections(profileId))
+          await syncEntrySelectors(mihomoApi, controllerRuntime?.entrySelectors)
+          await mihomoApi.closeAllConnections(true)
+        } catch {
+          await cleanupCore(true)
+          throw Error('Could not restore the previous route. Connection stopped.')
+        }
+        throw Error('The previous route is still active.')
+      }
+      if (platform() === 'darwin' && effectiveMode === 'tun') {
+        try { await mihomoApi.waitTunReady() }
+        catch (error) { lastError = String(error); await cleanupCore(true); throw error }
+      }
+      // Only a successful apply advances the baseline, even if a later lifecycle
+      // request superseded this one while PUT /configs was in flight.
+      controllerRuntime = { profileId, ...nextController, configSize, ...exitRoute }
+      store.set('controllerRuntime', controllerRuntime)
+      if (!isCurrent()) return
+      if (!switchingExit) {
+        await mihomoApi.applySelections(getSelections(profileId))
+        if (isCurrent()) await mihomoApi.closeAllConnections()
+      }
+      return
+    }
+
+    await cleanupCore(false)
+    if (!isCurrent()) return
+    if (!settings.networkOverrideEnabled || effectiveMode === 'tun') {
+      await clearManagedSystemProxy()
     }
     if (!isCurrent()) return
-    await mihomoApi.applySelections(getSelections(profileId))
-    if (!isCurrent()) return
 
-    if (settings.networkOverrideEnabled && effectiveMode === 'proxy' && settings.systemProxy) {
-      await setManagedSystemProxy(settings.mixedPort)
+    try {
+      log(`lifecycle generation=${ticket.generation} profile=${profileId} reason=${target.reason}`)
+      const helperReady = effectiveMode === 'tun' && (await pingHelper())
+      if (!isCurrent()) return
+      renameSync(candidate, configPath)
+      useControllerConfig(configPath, profileId, configSize, exitRoute)
+      if (helperReady) {
+        await spawnCoreElevated(configPath)
+      } else {
+        if (effectiveMode === 'tun' && ['linux', 'darwin'].includes(platform())) throw new Error('TUN service became unavailable. Reconnect to repair it.')
+        await spawnCoreDirect(configPath)
+      }
+      if (!isCurrent()) return
+      await mihomoApi.applySelections(getSelections(profileId))
+      await syncEntrySelectors(mihomoApi, exit?.selectors)
+      if (!isCurrent()) return
+
+      if (settings.networkOverrideEnabled && effectiveMode === 'proxy' && settings.systemProxy) {
+        await setManagedSystemProxy(settings.mixedPort)
+      }
+      if (!isCurrent()) return
+      mode = effectiveMode
+      connectedAt = Date.now()
+      crashCount = 0
+      log(`connected mode=${effectiveMode} profile=${profileId}`)
+    } catch (e) {
+      if (!isCurrent()) return
+      lastError = String(e)
+      log(`connect failed: ${e}`, 'error')
+      await cleanupCore(true)
+      throw e
     }
-    if (!isCurrent()) return
-    mode = effectiveMode
-    connectedAt = Date.now()
-    crashCount = 0
-    log(`connected mode=${effectiveMode} profile=${profileId}`)
-  } catch (e) {
-    if (!isCurrent()) return
-    lastError = String(e)
-    log(`connect failed: ${e}`, 'error')
-    await cleanupCore(true)
-    throw e
-  }
 
-  if (isCurrent()) {
-    const status = await getStatus()
-    if (isCurrent()) broadcast(status)
-  }
+    if (isCurrent()) {
+      const status = await getStatus()
+      if (isCurrent()) broadcast(status)
+    }
+  } finally { rmSync(candidate, { force: true }) }
 }
 
 const lifecycle = new LatestWinsCoordinator<LifecycleTarget>(reconcileLifecycle)

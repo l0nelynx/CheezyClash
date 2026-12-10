@@ -1,5 +1,6 @@
 import { useI18n } from '../lib/i18n'
 import { ServerRows } from './ServerRows'
+import { ExitProxyDialog } from './ExitProxyDialog'
 import { Input } from './ui/input'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Activity, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown } from 'lucide-react'
@@ -13,6 +14,7 @@ import { useHorizontalScroll } from '../hooks/useHorizontalScroll'
 const views = new Map<string, { expanded: string[]; query: string; sort: string; selectedGroup: string | null }>()
 
 interface Props {
+  readOnly?: boolean
   loading: boolean
   error: string | null
   onRetry: () => void
@@ -29,7 +31,7 @@ interface Props {
 }
 
 export function ProxyGroupList({
-  groups, profileId, loading, error, onRetry, latencies, busy, running,
+  groups, profileId, loading, error, onRetry, latencies, busy, running, readOnly,
   testingAll, testProgress, onSelect, onHealth, onHealthAll,
 }: Props): React.JSX.Element {
   const { t } = useI18n()
@@ -42,6 +44,17 @@ export function ProxyGroupList({
   const [groupLayout, setGroupLayout] = useState<GroupLayout>(() => readLayout('cheezy-group-layout', ['list', 'grid', 'carousel'], 'list'))
   const [serverLayout, setServerLayout] = useState<ServerLayout>(() => readLayout('cheezy-server-layout', ['list', 'large-grid', 'small-grid'], 'list'))
   const tabsRef = useRef<HTMLDivElement>(null)
+  let hopGroup = groups[0]
+  let firstHop = hopGroup?.now
+  const visited = new Set<string>()
+  while (firstHop && !visited.has(firstHop)) {
+    visited.add(firstHop)
+    const nested = groups.find(group => group.name === firstHop)
+    if (!nested?.now) break
+    hopGroup = nested
+    firstHop = nested.now
+  }
+  if (groups[0]) visited.add(groups[0].name)
   const selectedTabRef = useRef<HTMLButtonElement>(null)
   useEffect(() => { views.set(key, { expanded: [...expanded], query, sort, selectedGroup }) }, [key, expanded, query, sort, selectedGroup])
   useEffect(() => { saveLayout('cheezy-group-layout', groupLayout) }, [groupLayout])
@@ -171,6 +184,8 @@ export function ProxyGroupList({
   return <div className="space-y-3">
     <div data-testid="proxies-toolbar" className="flex items-center gap-2">
       <h2 className="mr-1 shrink-0 text-lg font-semibold text-ink">{t("Proxies")}</h2>
+      {profileId && !readOnly && <ExitProxyDialog key={profileId} profileId={profileId} running={running}
+        entry={firstHop} entryType={hopGroup?.members?.[firstHop]?.type} entryPath={visited} />}
       <Input aria-label={t("Search servers")} placeholder={t("Search servers")} className="h-8 min-w-0 flex-1 text-xs" value={query} onChange={event => {
         const value = event.target.value
         setQuery(value)

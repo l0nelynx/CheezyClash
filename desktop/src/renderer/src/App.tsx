@@ -274,6 +274,7 @@ export default function App(): React.JSX.Element {
 
       {tab === 'proxies' && (
         <ProxiesPage
+          readOnly={status?.readOnly}
           profileId={state.activeId}
           loading={state.groupsLoading}
           error={state.groupsError}
