@@ -8,6 +8,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
 import android.net.VpnService
 import android.net.Network
 import android.os.Build
@@ -28,7 +29,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -50,6 +55,9 @@ class ClashVpnService : VpnService() {
     private var startJob: Job? = null
     private var stopJob: Job? = null
     private var trafficJob: Job? = null
+    private var networkJob: Job? = null
+    // A profile reload can acquire a different cellular network while TUN stays up.
+    private val pinnedNetwork = MutableStateFlow<Network?>(null)
     private var logJob: Job? = null
     private var powerSaveMonitor: PowerSaveMonitor? = null
     @Volatile private var lastStartId: Int = 0
@@ -138,6 +146,7 @@ class ClashVpnService : VpnService() {
                 localProxyEnabled = localProxyEnabled,
             )
         }
+        pinnedNetwork.value = wapSession?.network
         loadedConfigSig = null
         runtimeConfigPrepared = true
     }
@@ -511,7 +520,7 @@ class ClashVpnService : VpnService() {
                 val pfd = builder.establish() ?: error("VpnService.establish() returned null")
                 fd = pfd.detachFd()
 
-                // Update state BEFORE starting blocking nativeStartTun
+                // Publish state before starting the native tunnel.
                 ClashState.setPhase(ConnectionPhase.STARTING)
                 ClashState.setTunAddress(tunAddress)
                 ClashState.setLocalIp(com.cheezy.freedom.util.NetworkUtils.getLocalIpAddress())
@@ -533,6 +542,14 @@ class ClashVpnService : VpnService() {
                     querySocketUid = { _, _, _ -> 0 },
                 )
                 fdOwned = false
+                networkJob = scope.launch {
+                    val cm = getSystemService(ConnectivityManager::class.java) ?: return@launch
+                    pinnedNetwork.collectLatest { pinned ->
+                        networkChanges(cm, pinned)
+                            .catch { Log.w(TAG, "Cannot monitor VPN network changes", it) }
+                            .collect { Clash.resetDns() }
+                    }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (t: Throwable) {
@@ -578,6 +595,9 @@ class ClashVpnService : VpnService() {
 
     private suspend fun performStopClash(stopStartId: Int, preserveError: Boolean) {
         if (!preserveError) ClashState.setPhase(ConnectionPhase.STOPPING)
+        networkJob?.cancelAndJoin()
+        networkJob = null
+        pinnedNetwork.value = null
         trafficJob?.cancel()
         trafficJob = null
 
@@ -685,6 +705,7 @@ class ClashVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        networkJob?.cancel()
         powerSaveMonitor?.close()
         powerSaveMonitor = null
         trafficJob?.cancel()

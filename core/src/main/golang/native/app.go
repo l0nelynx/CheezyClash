@@ -9,6 +9,7 @@ import (
 
 	"cheezy/native/app"
 
+	"github.com/metacubex/mihomo/dns"
 	"github.com/metacubex/mihomo/log"
 )
 
@@ -27,6 +28,13 @@ func openRemoteContent(url string) (int, error) {
 	}
 
 	return int(fd), nil
+}
+
+//export resetDns
+func resetDns() {
+	// A handover invalidates old lookups even when both links use the same DNS.
+	// Keep the profile's resolver selection and system DNS list unchanged.
+	dns.FlushCacheWithDefaultResolver()
 }
 
 //export notifyDnsChanged

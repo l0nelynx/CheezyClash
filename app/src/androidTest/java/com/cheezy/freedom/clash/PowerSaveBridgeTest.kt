@@ -8,6 +8,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.core.bridge.Bridge
 import com.github.kr328.clash.core.model.PowerSaveMode
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -75,6 +76,8 @@ class PowerSaveBridgeTest {
         try {
             for (mode in PowerSaveMode.entries) {
                 Clash.setPowerSaveMode(mode)
+                // A network change can happen with the screen off or in Doze.
+                runBlocking { Clash.resetDns() }
                 assertEquals(mode.nativeValue, Bridge.nativeQueryPowerSaveMode())
                 assertEquals(tunnel, Bridge.nativeQueryTunnelState())
             }

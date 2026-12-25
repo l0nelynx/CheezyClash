@@ -44,6 +44,7 @@ extern char *queryTunnelState(void);
 extern void  queryNow(uint64_t *upload, uint64_t *download);
 extern void  queryTotal(uint64_t *upload, uint64_t *download);
 
+extern void resetDns(void);
 extern void notifyDnsChanged(c_string dnsList);
 extern void notifyInstalledAppsChanged(c_string uids);
 extern void notifyTimeZoneChanged(c_string name, int offset);

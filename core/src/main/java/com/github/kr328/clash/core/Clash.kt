@@ -23,15 +23,14 @@ object Clash {
     private val json = Json { ignoreUnknownKeys = true }
 
     /**
-     * Сериализуем только операции, меняющие конфиг/состояние ядра — load и patchSelector.
+     * Сериализуем загрузку конфига, выбор прокси и сброс DNS.
      *
      * Гонка load↔patchSelector реальна: bootstrap()/refresh() в MainViewModel и onStartCommand()
      * в ClashVpnService могут одновременно дёрнуть load, пока другой поток уже патчит селектор
      * по сохраненному выбору пользователя — native-сторона на такое отвечает invalid memory access.
      *
      * Сюда НЕЛЬЗЯ заводить:
-     *  - startTun — он блокирующий (держит вызов всё время tun loop), залочит mutex навсегда
-     *    и подвесит startTrafficPolling/queryGroup из UI.
+     *  - startTun — жизненным циклом туннеля управляет VPN-сервис.
      *  - query*healthCheck* — потокобезопасны на native-стороне и часто вызываются параллельно
      *    с активным tun loop, сериализация съест отзывчивость UI.
      */
@@ -97,6 +96,11 @@ object Clash {
     /** Reduces periodic work without suspending the tunnel or rejecting new connections. */
     fun setPowerSaveMode(mode: PowerSaveMode) {
         Bridge.nativeSetPowerSaveMode(mode.nativeValue)
+    }
+
+    /** Invalidate DNS once a profile reload has finished replacing the resolvers. */
+    suspend fun resetDns() = configMutex.withLock {
+        Bridge.nativeResetDns()
     }
 
     fun coreVersion(): String = Bridge.nativeCoreVersion()
