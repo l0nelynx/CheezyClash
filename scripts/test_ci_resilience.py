@@ -65,6 +65,41 @@ class ResilienceTests(unittest.TestCase):
             next((root / 'CheezyClash-desktop-mac-arm64').glob('*.dmg')).unlink()
             with self.assertRaisesRegex(RuntimeError, 'mac-arm64'):
                 verify_release_assets.verify(root)
+            verify_release_assets.verify(root, verify_release_assets.BASE)
+            for folder, patterns in verify_release_assets.BASE.items():
+                for pattern in patterns:
+                    with self.subTest(folder=folder, pattern=pattern):
+                        path = next((root / folder).glob(pattern))
+                        path.write_bytes(b'')
+                        with self.assertRaisesRegex(RuntimeError, folder):
+                            verify_release_assets.verify(root, verify_release_assets.BASE)
+                        path.write_bytes(b'asset')
+
+    def test_staged_release_only_reuses_complete_mac_pairs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for folder, patterns in verify_release_assets.BASE.items():
+                (root / folder).mkdir()
+                for index, pattern in enumerate(patterns):
+                    (root / folder / pattern.replace('*', f'{folder}-{index}')).write_bytes(b'asset')
+            self.assertEqual(verify_release_assets.plan_release(root), (['arm64', 'x64'], []))
+            for arch in ('x64', 'arm64'):
+                folder = root / f'CheezyClash-desktop-mac-{arch}'
+                folder.mkdir()
+                dmg = folder / f'CheezyClash-mac-{arch}.dmg'
+                archive = dmg.with_suffix('.zip')
+                dmg.write_bytes(b'dmg')
+                archive.touch()
+                missing, files = verify_release_assets.plan_release(root)
+                self.assertIn(arch, missing)
+                self.assertNotIn(dmg, files)
+                archive.write_bytes(b'zip')
+                missing, files = verify_release_assets.plan_release(root)
+                self.assertNotIn(arch, missing)
+                self.assertIn(dmg, files)
+                self.assertIn(archive, files)
+            self.assertEqual(missing, [])
+            self.assertEqual(len(files), 4)
 
     def test_publication_recovers_uncertain_create_and_upload(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -14,9 +14,13 @@ on:
         description: 'CheezyClash commit SHA for the upstream submodule'
         required: true
         type: string
+      source_run_id:
+        description: 'Recover a failed tag release from its run ID. Leave empty to dispatch CheezyVPN only.'
+        required: false
+        type: string
 
 concurrency:
-  group: open-release-${{ inputs.tag || github.ref }}
+  group: open-release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 permissions:
@@ -71,6 +75,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: CheezyClash-APKs
+          if-no-files-found: error
           path: app/build/outputs/apk/directOpen/release/*.apk
           retention-days: 3
 
@@ -124,13 +129,6 @@ jobs:
             target: win
           - os: ubuntu-latest
             target: linux
-          # Build and exercise each macOS TUN helper on its native architecture.
-          - os: macos-latest
-            target: mac
-            arch: arm64
-          - os: macos-15-intel
-            target: mac
-            arch: x64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
@@ -160,12 +158,8 @@ jobs:
             exit 1
           fi
       - name: Fetch mihomo sidecar
-        env:
-          TARGET_ARCH: ${{ matrix.arch }}
         run: node scripts/test-extract-zip.mjs && npm run fetch-core
       - name: Build helper
-        env:
-          TARGET_ARCH: ${{ matrix.arch }}
         run: npm run build:helper
       - name: Check Windows installer (compile only, no installation)
         if: matrix.target == 'win'
@@ -173,14 +167,9 @@ jobs:
       - name: Package
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-          TARGET_ARCH: ${{ matrix.arch }}
         shell: bash
         run: |
-          if [ -n "${{ matrix.arch }}" ]; then
-            npm run dist:${{ matrix.target }} -- --${{ matrix.arch }}
-          else
-            npm run dist:${{ matrix.target }}
-          fi
+          npm run dist:${{ matrix.target }}
       - name: Validate Windows protocol handler
         if: matrix.target == 'win'
         shell: pwsh
@@ -218,16 +207,6 @@ jobs:
           OUT=$(mktemp -d)
           dpkg-deb -x "$DEB" "$OUT"
           grep -R -q 'x-scheme-handler/cheezyclash' "$OUT/usr/share/applications"
-      - name: Validate macOS app and packaged TUN
-        if: matrix.target == 'mac'
-        shell: bash
-        run: |
-          APP=$(find release -maxdepth 2 -name 'CheezyClash.app' -print -quit)
-          test -n "$APP"
-          test ! -d "$APP/Contents/Resources/private"
-          plutil -p "$APP/Contents/Info.plist" | grep -q 'cheezyclash'
-          codesign --verify --deep --strict "$APP"
-          node scripts/smoke-macos-tun.mjs --app "$APP"
       - name: Upload Windows desktop artifacts
         if: matrix.target == 'win'
         uses: actions/upload-artifact@v4
@@ -248,34 +227,54 @@ jobs:
             desktop/release/*.deb
           if-no-files-found: error
           retention-days: 3
-      - name: Upload macOS desktop artifacts
-        if: matrix.target == 'mac'
-        uses: actions/upload-artifact@v4
-        with:
-          name: CheezyClash-desktop-mac-${{ matrix.arch }}
-          path: |
-            desktop/release/*.dmg
-            desktop/release/*.zip
-          if-no-files-found: error
-          retention-days: 3
 
   publish:
-    if: github.event_name == 'push'
+    if: >-
+      !cancelled() &&
+      ((github.event_name == 'push' && needs.android.result == 'success' &&
+        needs.desktop.result == 'success' && needs.desktop-check.result == 'success') ||
+       (github.event_name == 'workflow_dispatch' && inputs.source_run_id != '' && github.ref == 'refs/heads/main'))
     needs: [android, desktop, desktop-check]
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      SHA: ${{ inputs.sha || github.sha }}
+    outputs:
+      macs: ${{ steps.verify.outputs.macs }}
+      changes: ${{ steps.changelog.outputs.CHANGES }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
+      - name: Check recovery source against the original tag
+        if: inputs.source_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ inputs.source_run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE" =~ ^[0-9]+$ && "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE" |
+            jq -e --arg sha "$SHA" --arg tag "$TAG" --arg repo "$GITHUB_REPOSITORY" '
+              .event == "push" and .path == ".github/workflows/release.yml" and
+              .head_repository.full_name == $repo and .head_branch == $tag and .head_sha == $sha and
+              .status == "completed" and (.conclusion == "failure" or .conclusion == "cancelled")'
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --slurp |
+            jq -e --arg tag "$TAG" 'all(.[][]; .tag_name != $tag)'
+
       - name: Generate Changelog
         id: changelog
         run: |
-          PREV_TAG=$(git describe --tags --abbrev=0 ${{ github.ref_name }}^ 2>/dev/null || echo "")
+          PREV_TAG=$(git describe --tags --match 'v[0-9]*' --abbrev=0 "$SHA^" 2>/dev/null || echo "")
           if [ -z "$PREV_TAG" ]; then
-            CHANGES=$(git log --pretty=format:"• %s")
+            CHANGES=$(git log --pretty=format:"• %s" "$SHA")
           else
-            CHANGES=$(git log --pretty=format:"• %s" $PREV_TAG..${{ github.ref_name }})
+            CHANGES=$(git log --pretty=format:"• %s" "$PREV_TAG..$SHA")
           fi
           {
             echo "CHANGES<<EOF"
@@ -287,20 +286,23 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: release-assets
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run_id || github.run_id }}
 
-      - name: Verify complete release assets
-        run: python3 scripts/verify_release_assets.py release-assets
+      - name: Verify Android, Windows and Linux packages
+        id: verify
+        run: python3 scripts/verify_release_assets.py release-assets --base
 
       - name: Create Release
         uses: softprops/action-gh-release@v3
         with:
+          tag_name: ${{ env.TAG }}
           files: |
             release-assets/CheezyClash-APKs/*
             release-assets/CheezyClash-symbols/*
             release-assets/CheezyClash-desktop-win/*
             release-assets/CheezyClash-desktop-linux/*
-            release-assets/CheezyClash-desktop-mac-arm64/*
-            release-assets/CheezyClash-desktop-mac-x64/*
+            ${{ steps.verify.outputs.mac_files }}
           body: |
             ## What's New
             ${{ steps.changelog.outputs.CHANGES }}
@@ -311,22 +313,30 @@ jobs:
 
             ### Desktop
             - **Windows:** installer (`.exe`) + portable (`.zip`)
-            - **macOS:** `arm64` and `x64` (`.dmg` / `.zip`). No Developer ID / notarization: [installation and TUN setup (RU)](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.ref_name }}/desktop/docs/macos-install.md).
+            - **macOS:** DMG and ZIP files are added separately for Apple Silicon and Intel as each build finishes. No Developer ID / notarization: [installation and TUN setup (RU)](${{ github.server_url }}/${{ github.repository }}/blob/${{ env.TAG }}/desktop/docs/macos-install.md).
             - **Linux:** AppImage and Debian package attached
           generate_release_notes: true
           fail_on_unmatched_files: true
 
+  notify:
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
       - name: Trigger proprietary release
         env:
           GH_TOKEN: ${{ secrets.PROPRIETARY_DISPATCH_TOKEN }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+          SHA: ${{ inputs.sha || github.sha }}
         run: |
           if [ -z "$GH_TOKEN" ]; then
             echo "Proprietary dispatch token is not set — skipping proprietary overlay dispatch."
             exit 0
           fi
           jq -n \
-            --arg tag "${{ github.ref_name }}" \
-            --arg sha "${{ github.sha }}" \
+            --arg tag "$TAG" \
+            --arg sha "$SHA" \
             '{event_type:"open_release",client_payload:{tag:$tag,sha:$sha,desktop:true}}' \
           | gh api --method POST /repos/l0nelynx/CheezyVPN_android/dispatches --input -
 
@@ -338,17 +348,17 @@ jobs:
           token: ${{ secrets.TELEGRAM_TOKEN }}
           format: markdown
           message: |
-            🚀 *New Release: CheezyClash ${{ github.ref_name }}*
+            🚀 *New Release: CheezyClash ${{ inputs.tag || github.ref_name }}*
 
-            Android APK + Desktop builds are in the same release.
+            Android, Windows and Linux are available. macOS builds follow separately.
 
             *Changes:*
-            ${{ steps.changelog.outputs.CHANGES }}
+            ${{ needs.publish.outputs.changes }}
 
-            📦 [Download](https://github.com/${{ github.repository }}/releases/tag/${{ github.ref_name }})
+            📦 [Download](https://github.com/${{ github.repository }}/releases/tag/${{ inputs.tag || github.ref_name }})
 
   dispatch-proprietary:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.source_run_id == ''
     runs-on: ubuntu-latest
     steps:
       - name: Trigger proprietary release
@@ -363,3 +373,22 @@ jobs:
             --arg sha "$SHA" \
             '{event_type:"open_release",client_payload:{tag:$tag,sha:$sha,desktop:true}}' \
           | gh api --method POST /repos/l0nelynx/CheezyVPN_android/dispatches --input -
+
+  start-macos:
+    needs: [publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.macs != '[]' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(needs.publish.outputs.macs) }}
+    steps:
+      - name: Queue a separate macOS release build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: gh workflow run release-macos.yml --ref main -f tag="$TAG" -f arch=${{ matrix.arch }}

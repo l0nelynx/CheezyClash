@@ -1,0 +1,124 @@
+name: Add macOS release assets
+run-name: macOS ${{ inputs.arch }} for ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag (vX.Y.Z)
+        required: true
+        type: string
+      arch:
+        description: Target Mac
+        required: true
+        type: choice
+        options: [arm64, x64]
+
+concurrency:
+  group: mac-release-${{ inputs.tag }}-${{ inputs.arch }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag }}
+  ARCH: ${{ inputs.arch }}
+
+jobs:
+  package:
+    runs-on: ${{ inputs.arch == 'arm64' && 'macos-latest' || 'macos-15-intel' }}
+    timeout-minutes: 30
+    steps:
+      - name: Validate release coordinates
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$ARCH" == arm64 || "$ARCH" == x64 ]]
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.x'
+          cache-dependency-path: core/src/main/golang/go.sum
+      - name: Verify version and package
+        timeout-minutes: 20
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          TARGET_ARCH: ${{ inputs.arch }}
+        run: |
+          cd desktop
+          node scripts/sync-version.mjs
+          test "v$(node -p "require('./package.json').version")" = "$TAG"
+          npm ci
+          node scripts/test-extract-zip.mjs
+          npm run dist:mac -- "--$ARCH"
+      - name: Validate packaged Mac application
+        timeout-minutes: 5
+        working-directory: desktop
+        run: |
+          APP=$(find release -maxdepth 2 -name 'CheezyClash.app' -print -quit)
+          test -n "$APP"
+          test ! -d "$APP/Contents/Resources/private"
+          plutil -p "$APP/Contents/Info.plist" | grep -q 'cheezyclash'
+          codesign --verify --deep --strict "$APP"
+          node scripts/smoke-macos-tun.mjs --app "$APP"
+          test -s "release/CheezyClash-mac-$ARCH.dmg"
+          test -s "release/CheezyClash-mac-$ARCH.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CheezyClash-desktop-mac-${{ inputs.arch }}
+          path: |
+            desktop/release/CheezyClash-mac-${{ inputs.arch }}.dmg
+            desktop/release/CheezyClash-mac-${{ inputs.arch }}.zip
+          if-no-files-found: error
+          retention-days: 3
+
+  attach:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: CheezyClash-desktop-mac-${{ inputs.arch }}
+          path: assets
+      - name: Append missing files to the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          release=$(gh api "repos/$GH_REPO/releases/tags/$TAG")
+          jq -e --arg tag "$TAG" '.tag_name == $tag and (.draft | not)' <<< "$release" >/dev/null
+          missing=()
+          for ext in dmg zip; do
+            name="CheezyClash-mac-$ARCH.$ext"
+            test -s "assets/$name"
+            if jq -e --arg name "$name" 'any(.assets[]; .name == $name)' <<< "$release" >/dev/null; then
+              digest="sha256:$(sha256sum "assets/$name" | cut -d' ' -f1)"
+              jq -e --arg name "$name" --arg digest "$digest" \
+                'any(.assets[]; .name == $name and .digest == $digest)' <<< "$release"
+            else
+              missing+=("assets/$name")
+            fi
+          done
+          if (( ${#missing[@]} )); then
+            gh release upload "$TAG" "${missing[@]}"
+          fi
+          gh api "repos/$GH_REPO/releases/tags/$TAG" > release.json
+          for ext in dmg zip; do
+            name="CheezyClash-mac-$ARCH.$ext"
+            digest="sha256:$(sha256sum "assets/$name" | cut -d' ' -f1)"
+            jq -e --arg name "$name" --arg digest "$digest" \
+              'any(.assets[]; .name == $name and .state == "uploaded" and .digest == $digest)' release.json
+          done

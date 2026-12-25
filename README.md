@@ -68,7 +68,12 @@ Android NDK version pinned in `core/build.gradle.kts`, in addition to the Androi
 |----------|---------|---------|
 | [PR Check](.github/workflows/pr-check.yml) | PR / push to `main` | Compile, unit tests, lint |
 | [Build Clash Core](.github/workflows/build-core.yml) | Go/core changes | Build `libclash.so`, cache, publish `libclash-<hash>.zip` release |
-| [Release](.github/workflows/release.yml) | Tag `v*` | Signed open APK + GitHub Release; then dispatches proprietary release |
+| [Release](.github/workflows/release.yml) | Tag `v*` | Publish signed APKs, symbols, Windows and Linux, then trigger CheezyVPN and both Mac builds |
+| [Add macOS release assets](.github/workflows/release-macos.yml) | One dispatch per architecture | Build the original tag, test native TUN and add DMG and ZIP to the existing release |
+
+If a Mac runner is unavailable, retry just that architecture on **Add macOS release assets** with the original tag and `arm64` or `x64`. Retry **attach** alone after a failed upload to reuse the same files. Artifacts are retained for three days, symbols for 90 days.
+
+To recover an unpublished tag after a failed run, dispatch **Build and Release (Open Source)** on `main` with the original tag, full commit SHA and `source_run_id`. The workflow checks the run provenance, reuses complete Mac pairs and dispatches missing ones. Leave the run ID blank to trigger only the proprietary release.
 
 Prebuilt `libclash-<go_hash>.zip` assets are consumed by CheezyVPN CI (proprietary builds). After a successful open release, CI sends `repository_dispatch` (`open_release`) to private CheezyVPN so it can bump `upstream`, tag the same `v*`, and publish the proprietary APK.
 
@@ -158,7 +163,12 @@ Go 1.23+ и версия Android NDK, указанная в `core/build.gradle.k
 |----------|---------|------------|
 | [PR Check](.github/workflows/pr-check.yml) | PR / push в `main` | Компиляция, unit-тесты, lint |
 | [Build Clash Core](.github/workflows/build-core.yml) | Изменения Go/core | Сборка `libclash.so`, кеш, релиз `libclash-<hash>.zip` |
-| [Release](.github/workflows/release.yml) | Тег `v*` | Подписанный open APK + GitHub Release; затем dispatch proprietary-релиза |
+| [Release](.github/workflows/release.yml) | Тег `v*` | Публикация APK, символов, Windows и Linux, затем запуск CheezyVPN и обеих сборок Mac |
+| [Add macOS release assets](.github/workflows/release-macos.yml) | Отдельный запуск для каждой архитектуры | Сборка исходного тега, проверка TUN и добавление DMG и ZIP в готовый релиз |
+
+Если раннер Mac недоступен, повторите только нужную архитектуру в **Add macOS release assets** с исходным тегом и `arm64` или `x64`. При сбое загрузки повторите только **attach**. Артефакты хранятся три дня, символы — 90 дней.
+
+Для восстановления неопубликованного релиза запустите **Build and Release (Open Source)** на `main` с исходным тегом, полным SHA коммита и `source_run_id` неудачного запуска. После проверки источника workflow использует готовые пары DMG и ZIP и закажет недостающие сборки. Пустой ID запуска означает запуск только закрытой версии.
 
 Готовые `libclash-<go_hash>.zip` используются CI CheezyVPN (proprietary-сборки). После успешного open-релиза CI шлёт `repository_dispatch` (`open_release`) в приватный CheezyVPN: bump `upstream`, тот же тег `v*`, публикация proprietary APK.
 
